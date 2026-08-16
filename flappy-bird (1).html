@@ -1,0 +1,1814 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>Galaktik Kaçış</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Trebuchet MS', Arial, sans-serif;
+    overflow: hidden;
+  }
+  #gameContainer {
+    position: relative;
+    box-shadow: 0 0 40px rgba(80,160,255,0.4), 0 10px 30px rgba(0,0,0,0.6);
+    border-radius: 8px;
+    overflow: hidden;
+    border: 2px solid #1a2a4a;
+  }
+  canvas {
+    display: block;
+    background: #050818;
+  }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: #cfe8ff;
+    text-align: center;
+    text-shadow: 0 0 10px rgba(80,180,255,0.8), 0 0 2px #fff;
+    background: rgba(2,4,15,0.55);
+    cursor: pointer;
+    user-select: none;
+  }
+  #overlay h1 {
+    font-size: 40px;
+    margin: 0 0 10px 0;
+    letter-spacing: 4px;
+    color: #ffd85e;
+    text-shadow: 0 0 14px rgba(255,200,60,0.9), 0 0 3px #fff;
+  }
+  #overlay p {
+    font-size: 17px;
+    margin: 6px 0;
+  }
+  #score {
+    position: absolute;
+    top: 20px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 46px;
+    font-weight: bold;
+    color: #ffd85e;
+    text-shadow: 0 0 12px rgba(255,200,60,0.8);
+    pointer-events: none;
+    letter-spacing: 2px;
+  }
+  #level {
+    position: absolute;
+    top: 68px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 14px;
+    font-weight: bold;
+    color: #9adfff;
+    text-shadow: 0 0 8px rgba(94,200,255,0.7);
+    pointer-events: none;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+  }
+</style>
+</head>
+<body>
+<div id="gameContainer">
+  <canvas id="game" width="400" height="600"></canvas>
+  <div id="score">0</div>
+  <div id="level">Seviye 0</div>
+  <div id="overlay">
+    <h1>⭐ GALAKTİK KAÇIŞ</h1>
+    <p>Başlamak için tıkla veya SPACE tuşuna bas</p>
+    <p style="font-size:14px; opacity:0.85;">Gemiyi yükseltmek için tekrar tıkla</p>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const scoreEl = document.getElementById('score');
+const levelEl = document.getElementById('level');
+
+const W = canvas.width;
+const H = canvas.height;
+
+const GRAVITY = 0.14;
+const FLAP = -5;
+const MAX_FALL = 4;
+const PIPE_GAP = 290;
+const PIPE_WIDTH = 60;
+let pipeSpeed = 2.6;
+const PIPE_INTERVAL = 90; // frames
+
+let state = 'ready'; // ready, playing, over
+let frame = 0;
+let score = 0;
+let best = 0;
+
+const SHIP_BASE_R = 15;
+const SHIP_HITBOX_SCALE = 0.7; // görsel boyuttan biraz küçük çarpışma alanı
+function hitboxR() { return ship.r * SHIP_HITBOX_SCALE; }
+const POINTS_PER_LEVEL = 5;   // her 5 puan = 1 seviye
+const ELITE_START_LEVEL = 8;  // 8. seviyeden sonra renkler elitleşir
+
+// seviye 0-8 arası: her seviyede belirgin biçimde farklı, canlı renk kombinasyonları
+const SHIP_TIERS = [
+  { hull: '#e8edf5', wing: '#8f9bb3', cockpit: '#5ec8ff', nose: '#ffd85e', flame: '110,190,255' }, // buz gümüşü
+  { hull: '#ff5b3d', wing: '#a3220f', cockpit: '#ffe08a', nose: '#ffffff', flame: '255,120,50' },  // magma turuncusu
+  { hull: '#34e07a', wing: '#0f7a3d', cockpit: '#d8fff0', nose: '#ffd85e', flame: '90,255,150' },  // toksik yeşil
+  { hull: '#8a3dff', wing: '#3f1080', cockpit: '#f0e0ff', nose: '#5ec8ff', flame: '170,90,255' },  // mor nova
+  { hull: '#ff2e8a', wing: '#8a0f4d', cockpit: '#ffe0f0', nose: '#ffd85e', flame: '255,80,150' },  // fuşya
+  { hull: '#ffe600', wing: '#a38900', cockpit: '#1a1a1a', nose: '#ff2e2e', flame: '255,230,60' },  // elektrik sarısı
+  { hull: '#00e5ff', wing: '#0080a3', cockpit: '#e0ffff', nose: '#ffd85e', flame: '60,220,255' },  // siber camgöbeği
+  { hull: '#ff0044', wing: '#5c0018', cockpit: '#1a1a1a', nose: '#ffffff', flame: '255,30,70' },   // kızıl alarm
+  { hull: '#c8ffb0', wing: '#4d9e2f', cockpit: '#ffffff', nose: '#ff5e5e', flame: '190,255,140' }  // radyoaktif limon
+];
+
+// seviye 9+ ("elit" mod): boyut sabit kalır, sadece renkler döngüsel olarak elitleşir + parlama efekti
+const ELITE_TIERS = [
+  { hull: '#ffd76a', wing: '#b8860b', cockpit: '#fff3c9', nose: '#ffffff', flame: '255,215,110', glow: '#ffd76a' }, // altın
+  { hull: '#e6ecf5', wing: '#9aa7c2', cockpit: '#ffffff', nose: '#5ec8ff', flame: '230,240,255', glow: '#cfe4ff' }, // platin
+  { hull: '#3fe08a', wing: '#12995a', cockpit: '#d8fff0', nose: '#ffd85e', flame: '90,255,170', glow: '#3fe08a' }, // zümrüt
+  { hull: '#ff4d6d', wing: '#a30f2c', cockpit: '#ffe0e6', nose: '#ffd85e', flame: '255,100,120', glow: '#ff4d6d' }, // yakut
+  { hull: '#4d8dff', wing: '#1a4fb0', cockpit: '#e0ecff', nose: '#ffd85e', flame: '110,160,255', glow: '#4d8dff' }, // safir
+  { hull: '#a45dff', wing: '#5c1fa8', cockpit: '#f0e0ff', nose: '#ffffff', flame: '190,120,255', glow: '#a45dff' }  // ametist
+];
+
+let ship = {
+  x: 90,
+  y: H / 2,
+  vy: 0,
+  r: SHIP_BASE_R,
+  rotation: 0,
+  level: 0,
+  elite: false,
+  frozenR: SHIP_BASE_R,
+  hull: SHIP_TIERS[0].hull,
+  wing: SHIP_TIERS[0].wing,
+  cockpit: SHIP_TIERS[0].cockpit,
+  nose: SHIP_TIERS[0].nose,
+  flame: SHIP_TIERS[0].flame,
+  glow: null
+};
+
+function setShipAppearance(r, hull, wing, cockpit, nose, flame, elite, glow, silent) {
+  ship.r = r;
+  ship.hull = hull;
+  ship.wing = wing;
+  ship.cockpit = cockpit;
+  ship.nose = nose;
+  ship.flame = flame;
+  ship.elite = !!elite;
+  ship.glow = glow || null;
+  if (silent) return;
+  for (let i = 0; i < 24; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 1 + Math.random() * 3;
+    particles.push({
+      x: ship.x, y: ship.y,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+      life: 26 + Math.random() * 16,
+      color: hull
+    });
+  }
+}
+
+function updateShipForLevel(level, silent) {
+  if (level === ship.level && !silent) return;
+  ship.level = level;
+  if (level <= ELITE_START_LEVEL) {
+    const t = SHIP_TIERS[level % SHIP_TIERS.length];
+    setShipAppearance(SHIP_BASE_R, t.hull, t.wing, t.cockpit, t.nose, t.flame, false, null, silent);
+  } else {
+    const et = ELITE_TIERS[(level - ELITE_START_LEVEL - 1) % ELITE_TIERS.length];
+    setShipAppearance(SHIP_BASE_R, et.hull, et.wing, et.cockpit, et.nose, et.flame, true, et.glow, silent);
+  }
+}
+
+let pipes = [];
+let particles = [];
+let stars = [];
+let lasers = [];
+let rockets = [];
+let enemy = null; // mysterious enemy figure
+let lastEnemyScore = 0;
+
+const BOSS_SCORE = 20;
+let bossTriggered = false;
+let bossActive = false;
+let hardMode = false;
+let enemyRetired = false;
+let hardModeBannerTimer = 0;
+
+// ---- ikinci boss ----
+const BOSS2_SCORE = 40; // 40. skorda boss gelir
+let boss2Triggered = false;
+let boss2Active = false;
+let boss2 = null; // { x, y, bob, hp, obstacleTimer, obstacleCount }
+let bossObstacles = [];
+let boss2VictoryBannerTimer = 0;
+
+// ---- 40. skor sonrası: kademeli hızlanma + kara delik teması ----
+const SPEEDUP_START_SCORE = 40;
+const SPEEDUP_PER_SEC = 0.05;
+let purpleWorld = false;
+let purpleWorldBannerTimer = 0;
+
+// ---- 80. skor sonrası: beyaz kapı -> cennet dünyası ----
+const GATE_SCORE = 80;
+let gateSpawned = false;
+let gate = null; // { x, y, state, targetX }
+let gateActive = false; // kapı sahnesi: engeller durur, gemi serbest ilerler
+let heavenWorld = false;
+let heavenWorldBannerTimer = 0;
+
+const ABILITY_UNLOCK_SCORE = 10;
+const ABILITY_DURATION = 240;   // 4 saniye @ 60fps
+const ABILITY_COOLDOWN = 1800;  // 30 saniye @ 60fps
+let ability = {
+  unlocked: false,
+  active: false,
+  timeLeft: 0,
+  cooldownLeft: 0
+};
+
+// ---- 40. skor can sistemi (boss2 kayaları için) ----
+const BOSS2_LIVES = 1;
+let playerLives = 0;
+
+// ---- E yeteneği: dev mod (40. skoru geçince açılır) ----
+const E_ABILITY_UNLOCK_SCORE = 40; // 40. skoru GEÇİNCE açılır
+const E_ABILITY_DURATION = 300;    // 5 saniye @ 60fps
+const E_ABILITY_COOLDOWN = 1800;   // 30 saniye @ 60fps
+const E_SHIP_SCALE = 3;            // gemi ne kadar büyüsün
+let eAbility = {
+  unlocked: false,
+  active: false,
+  timeLeft: 0,
+  cooldownLeft: 0
+};
+
+// starfield init - three depth layers
+for (let i = 0; i < 70; i++) {
+  stars.push({
+    x: Math.random() * W,
+    y: Math.random() * H,
+    r: Math.random() * 1.6 + 0.3,
+    speed: 0.3 + Math.random() * 1.6,
+    tw: Math.random() * Math.PI * 2
+  });
+}
+
+function resetGame() {
+  ship.y = H / 2;
+  ship.vy = 0;
+  ship.rotation = 0;
+  updateShipForLevel(0, true);
+  pipes = [];
+  particles = [];
+  lasers = [];
+  rockets = [];
+  enemy = null;
+  lastEnemyScore = 0;
+  bossTriggered = false;
+  bossActive = false;
+  hardMode = false;
+  enemyRetired = false;
+  hardModeBannerTimer = 0;
+  boss2Triggered = false;
+  boss2Active = false;
+  boss2 = null;
+  bossObstacles = [];
+  boss2VictoryBannerTimer = 0;
+  purpleWorld = false;
+  purpleWorldBannerTimer = 0;
+  gateSpawned = false;
+  gate = null;
+  gateActive = false;
+  heavenWorld = false;
+  heavenWorldBannerTimer = 0;
+  pipeSpeed = 2.6;
+  ability = { unlocked: false, active: false, timeLeft: 0, cooldownLeft: 0 };
+  eAbility = { unlocked: false, active: false, timeLeft: 0, cooldownLeft: 0 };
+  playerLives = 0;
+  ship.r = SHIP_BASE_R;
+  score = 0;
+  frame = 0;
+  scoreEl.textContent = '0';
+  levelEl.textContent = 'Seviye 0';
+}
+
+function spawnEnemy(isBoss) {
+  enemy = {
+    state: 'entering', // entering, aiming, firing, leaving
+    x: W + 40,
+    y: 60 + Math.random() * (H - 200),
+    targetX: W - 90,
+    timer: 0,
+    telegraph: 0,
+    isBoss: !!isBoss
+  };
+}
+
+function startBossSequence() {
+  bossActive = true;
+  pipes = []; // sıra sırasında hiçbir engel olmasın
+  spawnEnemy(true);
+}
+
+function startBoss2Sequence() {
+  boss2Active = true;
+  pipes = [];
+  bossObstacles = [];
+  pipeSpeed = 2.6;  // oyun hızı normale döner
+  hardMode = false; // hız artışı durur
+  playerLives = BOSS2_LIVES; // 40. skorda 1 can barı açılır
+  boss2 = {
+    x: W - 90,
+    y: H / 2,
+    bob: 0,
+    hp: 3,
+    obstacleTimer: 30,
+    obstacleCount: 0
+  };
+}
+
+function spawnBossObstacle() {
+  if (!boss2) return;
+  boss2.obstacleCount++;
+  const isRed = boss2.obstacleCount % 4 === 0;
+  const startX = boss2.x - 24;
+  const startY = boss2.y + boss2.bob;
+  const dx = ship.x - startX;
+  const dy = ship.y - startY;
+  const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+  const speed = (2.6 + Math.random() * 0.6) * 0.9; // 40. skor: hız %10 azaltıldı
+  bossObstacles.push({
+    x: startX,
+    y: startY,
+    vx: (dx / dist) * speed,
+    vy: (dy / dist) * speed,
+    r: 15,
+    rot: 0,
+    rotSpeed: 0.08 + Math.random() * 0.08,
+    isRed: isRed,
+    returning: false,
+    blink: 0
+  });
+}
+
+function defeatBoss2() {
+  if (!boss2) return;
+  for (let i = 0; i < 40; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 1 + Math.random() * 4.5;
+    particles.push({
+      x: boss2.x, y: boss2.y + boss2.bob,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+      life: 28 + Math.random() * 22,
+      color: Math.random() > 0.4 ? '#ff5050' : '#ffd85e'
+    });
+  }
+  boss2 = null;
+  boss2Active = false;
+  bossObstacles = [];
+  boss2VictoryBannerTimer = 180;
+}
+
+function fireRocket() {
+  if (!enemy) return;
+  const dx = enemy.x - ship.x;
+  const dy = enemy.y - ship.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  const speed = 5.5;
+  rockets.push({
+    x: ship.x + ship.r,
+    y: ship.y,
+    vx: (dx / dist) * speed,
+    vy: (dy / dist) * speed
+  });
+}
+
+function explodeBoss(x, y) {
+  for (let i = 0; i < 34; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 1 + Math.random() * 4;
+    particles.push({
+      x: x, y: y,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+      life: 25 + Math.random() * 20,
+      color: Math.random() > 0.4 ? '#ff7a3b' : '#ffd85e'
+    });
+  }
+  enemy = null;
+  bossActive = false;
+  enemyRetired = true;
+  hardMode = true;
+  hardModeBannerTimer = 180;
+}
+
+function activateAbility() {
+  if (state !== 'playing') return;
+  if (!ability.unlocked) return;
+  if (ability.active) return;
+  if (ability.cooldownLeft > 0) return;
+  if (eAbility.active) return; // E yeteneği aktifken F basılamaz
+  ability.active = true;
+  ability.timeLeft = ABILITY_DURATION;
+  for (let i = 0; i < 14; i++) {
+    particles.push({
+      x: ship.x, y: ship.y,
+      vx: (Math.random() * 4 - 2), vy: (Math.random() * 4 - 2),
+      life: 20, color: '#5ec8ff'
+    });
+  }
+}
+
+function activateEAbility() {
+  if (state !== 'playing') return;
+  if (!eAbility.unlocked) return;
+  if (eAbility.active) return;
+  if (eAbility.cooldownLeft > 0) return;
+  if (ability.active) return; // F yeteneği aktifken E basılamaz
+  eAbility.active = true;
+  eAbility.timeLeft = E_ABILITY_DURATION;
+  ship.r = SHIP_BASE_R * E_SHIP_SCALE;
+  for (let i = 0; i < 26; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 1 + Math.random() * 4;
+    particles.push({
+      x: ship.x, y: ship.y,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+      life: 26 + Math.random() * 14,
+      color: Math.random() > 0.5 ? '#ffd85e' : '#ff9f3b'
+    });
+  }
+}
+
+function flap() {
+  if (state === 'ready') {
+    state = 'playing';
+    overlay.style.display = 'none';
+    ship.vy = FLAP;
+  } else if (state === 'playing') {
+    ship.vy = FLAP;
+    for (let i = 0; i < 5; i++) {
+      particles.push({
+        x: ship.x - 12,
+        y: ship.y + (Math.random() * 10 - 5),
+        vx: -(2 + Math.random() * 2),
+        vy: (Math.random() * 2 - 1),
+        life: 18 + Math.random() * 10,
+        color: Math.random() > 0.5 ? '#5ec8ff' : '#ffae42'
+      });
+    }
+  } else if (state === 'over') {
+    resetGame();
+    state = 'ready';
+    overlay.style.display = 'flex';
+    overlay.innerHTML = '<h1>⭐ GALAKTİK KAÇIŞ</h1><p>Başlamak için tıkla veya SPACE tuşuna bas</p><p style="font-size:14px; opacity:0.85;">Gemiyi yükseltmek için tekrar tıkla</p>';
+  }
+}
+
+function spawnPipe() {
+  const margin = 60;
+  const top = margin + Math.random() * (H - PIPE_GAP - margin * 2);
+  const type = heavenWorld ? 'crystal' : (Math.random() > 0.5 ? 'asteroid' : 'energy');
+  pipes.push({ x: W + PIPE_WIDTH, top: top, passed: false, type: type, rot: Math.random() * Math.PI });
+}
+
+function spawnGate() {
+  gate = {
+    x: W + 60,
+    y: H / 2,
+    state: 'entering', // entering, idle
+    targetX: W - 120,
+    entered: false
+  };
+  gateActive = true;
+  pipes = [];        // kapı gelince tüm engeller kalksın
+  bossObstacles = [];
+}
+
+function enterGate() {
+  if (!gate || gate.entered) return;
+  gate.entered = true;
+  gateActive = false; // yeni dünyaya geçilince her şey geri gelir
+  heavenWorld = true;
+  heavenWorldBannerTimer = 200;
+  pipes = []; // temiz bir geçiş
+  for (let i = 0; i < 60; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 1 + Math.random() * 5.5;
+    particles.push({
+      x: gate.x, y: gate.y,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+      life: 34 + Math.random() * 26,
+      color: Math.random() > 0.4 ? '#ffffff' : '#ffe9b0'
+    });
+  }
+  gate = null;
+}
+
+function update() {
+  if (state !== 'playing') return;
+
+  frame++;
+  ship.vy += GRAVITY;
+  if (ship.vy > MAX_FALL) ship.vy = MAX_FALL;
+  ship.y += ship.vy;
+  ship.rotation = Math.max(-0.4, Math.min(0.6, ship.vy / 8));
+
+  if (frame % PIPE_INTERVAL === 0 && !bossActive && !boss2Active && !gateActive) spawnPipe();
+
+  for (let i = pipes.length - 1; i >= 0; i--) {
+    const p = pipes[i];
+    p.x -= pipeSpeed;
+
+    if (!p.passed && p.x + PIPE_WIDTH < ship.x) {
+      p.passed = true;
+      score++;
+      scoreEl.textContent = score;
+      const currentLevel = Math.floor(score / POINTS_PER_LEVEL);
+      levelEl.textContent = 'Seviye ' + currentLevel;
+      updateShipForLevel(currentLevel);
+      if (score === BOSS2_SCORE && !boss2Triggered) {
+        boss2Triggered = true;
+        startBoss2Sequence();
+      }
+      if (score > 0 && score % 5 === 0 && score !== lastEnemyScore) {
+        lastEnemyScore = score;
+        if (score === BOSS_SCORE && !bossTriggered) {
+          bossTriggered = true;
+          startBossSequence();
+        } else if (!enemyRetired && !enemy) {
+          spawnEnemy(false);
+        }
+      }
+      if (score >= ABILITY_UNLOCK_SCORE && !ability.unlocked) {
+        ability.unlocked = true;
+        for (let i = 0; i < 20; i++) {
+          particles.push({
+            x: ship.x, y: ship.y,
+            vx: (Math.random() * 6 - 3), vy: (Math.random() * 6 - 3),
+            life: 30, color: '#ffd85e'
+          });
+        }
+      }
+      if (score > E_ABILITY_UNLOCK_SCORE && !eAbility.unlocked) {
+        eAbility.unlocked = true;
+        for (let i = 0; i < 26; i++) {
+          particles.push({
+            x: ship.x, y: ship.y,
+            vx: (Math.random() * 7 - 3.5), vy: (Math.random() * 7 - 3.5),
+            life: 34, color: Math.random() > 0.5 ? '#ffd85e' : '#ff9f3b'
+          });
+        }
+      }
+      if (score > SPEEDUP_START_SCORE && !purpleWorld) {
+        purpleWorld = true;
+        purpleWorldBannerTimer = 200;
+      }
+      if (score > GATE_SCORE && !gateSpawned && !heavenWorld) {
+        gateSpawned = true;
+        spawnGate();
+      }
+    }
+
+    const shipBox = { l: ship.x - hitboxR(), r: ship.x + hitboxR(), t: ship.y - hitboxR(), b: ship.y + hitboxR() };
+    const pipeL = p.x, pipeR = p.x + PIPE_WIDTH;
+    if (shipBox.r > pipeL && shipBox.l < pipeR && (shipBox.t < p.top || shipBox.b > p.top + PIPE_GAP)) {
+      if (eAbility.active) {
+        // dev mod: engeli kır
+        for (let k = 0; k < 16; k++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 1 + Math.random() * 3.5;
+          particles.push({
+            x: p.x + PIPE_WIDTH / 2, y: shipBox.t < p.top ? p.top : p.top + PIPE_GAP,
+            vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+            life: 20 + Math.random() * 12,
+            color: '#6b6458'
+          });
+        }
+        pipes.splice(i, 1);
+        continue;
+      } else if (!ability.active) {
+        gameOver();
+      }
+    }
+
+    if (p.x + PIPE_WIDTH < 0) pipes.splice(i, 1);
+  }
+
+  if (!eAbility.active && (ship.y + hitboxR() > H - 6 || ship.y - hitboxR() < 0)) {
+    gameOver();
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const pt = particles[i];
+    pt.x += pt.vx;
+    pt.y += pt.vy;
+    pt.life--;
+    if (pt.life <= 0) particles.splice(i, 1);
+  }
+
+  // enemy behavior
+  if (enemy) {
+    enemy.timer++;
+    if (enemy.state === 'entering') {
+      enemy.x -= 2.5;
+      if (enemy.x <= enemy.targetX) {
+        enemy.x = enemy.targetX;
+        enemy.state = 'aiming';
+        enemy.timer = 0;
+      }
+    } else if (enemy.state === 'aiming') {
+      // telegraph a warning line toward ship for ~45 frames before firing
+      enemy.telegraph = enemy.timer / 45;
+      if (enemy.timer >= 45) {
+        enemy.state = 'firing';
+        enemy.timer = 0;
+        if (enemy.isBoss) {
+          // vuruyormuş gibi yapar ama kasıtlı olarak ıskalar
+          const dx = ship.x - enemy.x;
+          const dy = (ship.y - 70) - enemy.y; // hedefi kaydırarak ıskalatıyoruz
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const speed = 6.5;
+          lasers.push({
+            x: enemy.x, y: enemy.y,
+            vx: (dx / dist) * speed, vy: (dy / dist) * speed,
+            r: 4, harmless: true
+          });
+          for (let i = 0; i < 6; i++) {
+            particles.push({
+              x: enemy.x, y: enemy.y,
+              vx: -(Math.random() * 2), vy: (Math.random() * 4 - 2),
+              life: 14, color: '#ff3b3b'
+            });
+          }
+        } else {
+          const dx = ship.x - enemy.x;
+          const dy = ship.y - enemy.y;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const speed = 6.5;
+          lasers.push({
+            x: enemy.x,
+            y: enemy.y,
+            vx: (dx / dist) * speed,
+            vy: (dy / dist) * speed,
+            r: 4
+          });
+          for (let i = 0; i < 6; i++) {
+            particles.push({
+              x: enemy.x, y: enemy.y,
+              vx: -(Math.random() * 2), vy: (Math.random() * 4 - 2),
+              life: 14, color: '#ff3b3b'
+            });
+          }
+        }
+      }
+    } else if (enemy.state === 'firing') {
+      if (enemy.isBoss) {
+        // roket ilk 10 karede ateşlenir, sonra patlamayı bekler
+        if (enemy.timer === 10) fireRocket();
+      } else if (enemy.timer >= 20) {
+        enemy.state = 'leaving';
+        enemy.timer = 0;
+      }
+    } else if (enemy.state === 'leaving') {
+      enemy.x += 3;
+      if (enemy.x > W + 60) enemy = null;
+    }
+  }
+
+  for (let i = lasers.length - 1; i >= 0; i--) {
+    const l = lasers[i];
+    l.x += l.vx;
+    l.y += l.vy;
+    if (!l.harmless && !ability.active && !eAbility.active) {
+      const dx = l.x - ship.x, dy = l.y - ship.y;
+      if (Math.sqrt(dx * dx + dy * dy) < l.r + hitboxR()) {
+        gameOver();
+      }
+    }
+    if (l.x < -20 || l.x > W + 20 || l.y < -20 || l.y > H + 20) {
+      lasers.splice(i, 1);
+    }
+  }
+
+  // rocket behavior - auto-guided toward boss enemy
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    const r = rockets[i];
+    r.x += r.vx;
+    r.y += r.vy;
+    if (Math.random() < 0.6) {
+      particles.push({
+        x: r.x - r.vx, y: r.y - r.vy,
+        vx: -r.vx * 0.1, vy: (Math.random() * 1 - 0.5),
+        life: 12, color: '#ffae42'
+      });
+    }
+    if (enemy && enemy.isBoss) {
+      const dx = r.x - enemy.x, dy = r.y - enemy.y;
+      if (Math.sqrt(dx * dx + dy * dy) < 16) {
+        explodeBoss(enemy.x, enemy.y);
+        rockets.splice(i, 1);
+        continue;
+      }
+    }
+    if (r.x < -20 || r.x > W + 20 || r.y < -20 || r.y > H + 20) {
+      rockets.splice(i, 1);
+    }
+  }
+
+  // hard mode: her saniye hız 0.1 artar
+  if (hardMode) {
+    if (frame % 60 === 0) pipeSpeed += 0.1;
+    if (hardModeBannerTimer > 0) hardModeBannerTimer--;
+  }
+
+  // 40. skor sonrası: her saniye hız 0.05 artar, 80. skor ve sonrasında da sürer
+  if (purpleWorld && frame % 60 === 0 && !gateActive) pipeSpeed += SPEEDUP_PER_SEC;
+  if (purpleWorldBannerTimer > 0) purpleWorldBannerTimer--;
+  if (heavenWorldBannerTimer > 0) heavenWorldBannerTimer--;
+
+  // 80. skor sonrası beyaz kapı: içine girince cennet dünyasına geçilir
+  if (gate) {
+    if (gate.state === 'entering') {
+      gate.x -= 2.5;
+      if (gate.x <= gate.targetX) {
+        gate.x = gate.targetX;
+        gate.state = 'idle';
+      }
+    }
+    const gdx = gate.x - ship.x, gdy = gate.y - ship.y;
+    if (Math.sqrt(gdx * gdx + gdy * gdy) < 46 + ship.r * 0.6) {
+      enterGate();
+    }
+  }
+
+  // ikinci boss (seviye 40): sağda durur, dönen engeller fırlatır
+  if (boss2Active && boss2) {
+    boss2.bob = Math.sin(frame * 0.04) * 14;
+    boss2.obstacleTimer--;
+    if (boss2.obstacleTimer <= 0) {
+      spawnBossObstacle();
+      boss2.obstacleTimer = 75;
+    }
+  }
+
+  for (let i = bossObstacles.length - 1; i >= 0; i--) {
+    const o = bossObstacles[i];
+    o.x += o.vx;
+    o.y += o.vy;
+    o.rot += o.rotSpeed;
+    if (o.isRed) o.blink += 0.25;
+
+    if (!o.returning) {
+      const dx = o.x - ship.x, dy = o.y - ship.y;
+      if (Math.sqrt(dx * dx + dy * dy) < o.r + hitboxR()) {
+        if (eAbility.active) {
+          // dev mod: kırmızı olsun olmasın kayayı kır
+          for (let k = 0; k < 16; k++) {
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 1 + Math.random() * 3.5;
+            particles.push({
+              x: o.x, y: o.y,
+              vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+              life: 20 + Math.random() * 12,
+              color: o.isRed ? '#ff5050' : '#6b6458'
+            });
+          }
+          bossObstacles.splice(i, 1);
+          continue;
+        } else if (ability.active) {
+          // faz geçişi: kırmızı ya da gri fark etmeksizin bu engellere de işler, gemi zarar görmeden geçer
+        } else if (o.isRed) {
+          // kırmızı parlayan engel: bu can/hasar kuralına dahil değil, eskisi gibi geri döner
+          o.returning = true;
+          const bx = boss2 ? boss2.x : W - 90;
+          const by = boss2 ? boss2.y + boss2.bob : H / 2;
+          const bdx = bx - o.x, bdy = by - o.y;
+          const bdist = Math.sqrt(bdx * bdx + bdy * bdy) || 1;
+          const speed = 7;
+          o.vx = (bdx / bdist) * speed;
+          o.vy = (bdy / bdist) * speed;
+          for (let k = 0; k < 10; k++) {
+            particles.push({
+              x: o.x, y: o.y,
+              vx: (Math.random() * 4 - 2), vy: (Math.random() * 4 - 2),
+              life: 16, color: '#ff5050'
+            });
+          }
+        } else if (playerLives > 0) {
+          // 40. skor can sistemi: hemen ölme, 1 can git
+          playerLives--;
+          for (let k = 0; k < 16; k++) {
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 1 + Math.random() * 3.5;
+            particles.push({
+              x: o.x, y: o.y,
+              vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+              life: 20 + Math.random() * 12,
+              color: '#9adfff'
+            });
+          }
+          bossObstacles.splice(i, 1);
+          continue;
+        } else {
+          gameOver();
+        }
+      }
+    } else if (boss2) {
+      const bdx = o.x - boss2.x, bdy = o.y - (boss2.y + boss2.bob);
+      if (Math.sqrt(bdx * bdx + bdy * bdy) < 24) {
+        boss2.hp--;
+        bossObstacles.splice(i, 1);
+        for (let k = 0; k < 18; k++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 1 + Math.random() * 3;
+          particles.push({
+            x: boss2.x, y: boss2.y + boss2.bob,
+            vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+            life: 20 + Math.random() * 10, color: '#ff5050'
+          });
+        }
+        if (boss2.hp <= 0) defeatBoss2();
+        continue;
+      }
+    }
+
+    if (o.x < -60 || o.x > W + 60 || o.y < -60 || o.y > H + 60) {
+      bossObstacles.splice(i, 1);
+    }
+  }
+
+  if (boss2VictoryBannerTimer > 0) boss2VictoryBannerTimer--;
+
+  // ability timers
+  if (ability.active) {
+    ability.timeLeft--;
+    if (frame % 4 === 0) {
+      particles.push({
+        x: ship.x - 6, y: ship.y + (Math.random() * 10 - 5),
+        vx: -(1 + Math.random()), vy: (Math.random() * 1 - 0.5),
+        life: 16, color: '#5ec8ff'
+      });
+    }
+    if (ability.timeLeft <= 0) {
+      ability.active = false;
+      ability.cooldownLeft = ABILITY_COOLDOWN;
+    }
+  } else if (ability.cooldownLeft > 0) {
+    ability.cooldownLeft--;
+  }
+
+  // E yeteneği (dev mod) zamanlayıcısı
+  if (eAbility.active) {
+    eAbility.timeLeft--;
+    if (frame % 3 === 0) {
+      particles.push({
+        x: ship.x - ship.r * 0.6, y: ship.y + (Math.random() * ship.r - ship.r / 2),
+        vx: -(1 + Math.random() * 2), vy: (Math.random() * 2 - 1),
+        life: 18, color: Math.random() > 0.5 ? '#ffd85e' : '#ff9f3b'
+      });
+    }
+    if (eAbility.timeLeft <= 0) {
+      eAbility.active = false;
+      eAbility.cooldownLeft = E_ABILITY_COOLDOWN;
+      ship.r = SHIP_BASE_R;
+    }
+  } else if (eAbility.cooldownLeft > 0) {
+    eAbility.cooldownLeft--;
+  }
+
+  // starfield motion
+  for (const s of stars) {
+    s.x -= s.speed;
+    s.tw += 0.05;
+    if (s.x < 0) {
+      s.x = W;
+      s.y = Math.random() * H;
+    }
+  }
+}
+
+function gameOver() {
+  if (state !== 'playing') return;
+  state = 'over';
+  best = Math.max(best, score);
+  overlay.style.display = 'flex';
+  overlay.innerHTML =
+    '<h1>💥 GEMİ DÜŞTÜ</h1>' +
+    '<p>Skor: ' + score + '</p>' +
+    '<p>En yüksek: ' + best + '</p>' +
+    '<p style="font-size:14px; opacity:0.85;">Tekrar denemek için tıkla</p>';
+}
+
+function drawBackground() {
+  if (heavenWorld) {
+    drawHeavenBackground();
+    return;
+  }
+  // deep space gradient (hard mode -> kızıl tehlike temasına döner, purpleWorld -> kara delik)
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  if (purpleWorld) {
+    g.addColorStop(0, '#0a0416');
+    g.addColorStop(0.55, '#160822');
+    g.addColorStop(1, '#05020c');
+  } else if (hardMode) {
+    g.addColorStop(0, '#1a0305');
+    g.addColorStop(0.6, '#2a070a');
+    g.addColorStop(1, '#180406');
+  } else {
+    g.addColorStop(0, '#02040f');
+    g.addColorStop(0.6, '#070c22');
+    g.addColorStop(1, '#0d1230');
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  if (purpleWorld) {
+    // kara delik: merkezde olay ufku + dönen birikim diski
+    ctx.save();
+    const bh = ctx.createRadialGradient(W / 2, H / 2, 4, W / 2, H / 2, 130);
+    bh.addColorStop(0, 'rgba(0,0,0,0.95)');
+    bh.addColorStop(0.35, 'rgba(30,0,45,0.5)');
+    bh.addColorStop(0.7, 'rgba(120,40,200,0.12)');
+    bh.addColorStop(1, 'rgba(120,40,200,0)');
+    ctx.fillStyle = bh;
+    ctx.beginPath();
+    ctx.arc(W / 2, H / 2, 130, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(frame * 0.01);
+    ctx.strokeStyle = 'rgba(180,90,255,0.35)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 60 + i * 22, 18 + i * 6, 0.6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // nebula glow blobs
+  ctx.save();
+  ctx.globalAlpha = 0.12;
+  const neb1 = ctx.createRadialGradient(300, 150, 10, 300, 150, 180);
+  neb1.addColorStop(0, purpleWorld ? '#a34dff' : (hardMode ? '#ff2e2e' : '#7a4dff'));
+  neb1.addColorStop(1, purpleWorld ? 'rgba(163,77,255,0)' : (hardMode ? 'rgba(255,46,46,0)' : 'rgba(122,77,255,0)'));
+  ctx.fillStyle = neb1;
+  ctx.fillRect(0, 0, W, H);
+  const neb2 = ctx.createRadialGradient(80, 450, 10, 80, 450, 160);
+  neb2.addColorStop(0, purpleWorld ? '#5e00c8' : (hardMode ? '#ff7a3b' : '#00c8ff'));
+  neb2.addColorStop(1, purpleWorld ? 'rgba(94,0,200,0)' : (hardMode ? 'rgba(255,122,59,0)' : 'rgba(0,200,255,0)'));
+  ctx.fillStyle = neb2;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+
+  // stars
+  for (const s of stars) {
+    const twinkle = 0.5 + Math.sin(s.tw) * 0.5;
+    ctx.fillStyle = purpleWorld
+      ? 'rgba(220,180,255,' + (0.4 + twinkle * 0.6) + ')'
+      : hardMode
+        ? 'rgba(255,210,200,' + (0.4 + twinkle * 0.6) + ')'
+        : 'rgba(255,255,255,' + (0.4 + twinkle * 0.6) + ')';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawHeavenBackground() {
+  // beyaz cennet teması: parlak, altın ışıklı gökyüzü
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#fdfbff');
+  g.addColorStop(0.55, '#eef3ff');
+  g.addColorStop(1, '#dce8ff');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.save();
+  ctx.globalAlpha = 0.35;
+  const sun = ctx.createRadialGradient(W / 2, 130, 10, W / 2, 130, 220);
+  sun.addColorStop(0, '#fff6d8');
+  sun.addColorStop(1, 'rgba(255,246,216,0)');
+  ctx.fillStyle = sun;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+
+  // soft golden sparkles instead of stars
+  for (const s of stars) {
+    const twinkle = 0.5 + Math.sin(s.tw) * 0.5;
+    ctx.fillStyle = 'rgba(255,224,140,' + (0.5 + twinkle * 0.5) + ')';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // drifting clouds
+  ctx.save();
+  ctx.globalAlpha = 0.55;
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < 5; i++) {
+    const cx = ((i * 137 + frame * 0.3) % (W + 160)) - 80;
+    const cy = 80 + i * 100;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 46, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 30, cy + 4, 32, 12, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx - 28, cy + 4, 30, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawGround() {
+  // faint planet surface strip at bottom
+  const g = ctx.createLinearGradient(0, H - 6, 0, H);
+  if (heavenWorld) {
+    g.addColorStop(0, '#ffe9a8');
+    g.addColorStop(1, '#ffd77a');
+  } else {
+    g.addColorStop(0, '#1a2340');
+    g.addColorStop(1, '#0a0e20');
+  }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, H - 6, W, 6);
+}
+
+function drawAsteroidChunk(x, y, w, h, seed) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = '#6b6458';
+  ctx.strokeStyle = '#3a3730';
+  ctx.lineWidth = 2;
+  const cx = w / 2, cy = h / 2;
+  const points = 9;
+  ctx.beginPath();
+  for (let i = 0; i <= points; i++) {
+    const ang = (i / points) * Math.PI * 2 + seed;
+    const rad = (Math.min(w, 40) / 2) * (0.75 + 0.25 * Math.sin(ang * 3 + seed));
+    const px = cx + Math.cos(ang) * (w / 2) * 0.5 + Math.cos(ang) * rad * 0.3;
+    const py = (i / points) * h;
+    ctx.lineTo(cx + Math.sin(ang * 2 + seed) * (w * 0.32), py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // craters
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  for (let i = 0; i < Math.floor(h / 40); i++) {
+    const cyc = (i * 40 + (seed * 20 % 40)) % h;
+    ctx.beginPath();
+    ctx.arc(cx + Math.sin(seed + i) * 8, cyc, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawEnergyGate(x, top, bottom, height, seed) {
+  ctx.save();
+  // energy field body - pulsing translucent blue/purple beam
+  const pulse = 0.6 + 0.4 * Math.sin(frame * 0.15 + seed);
+  const grad = ctx.createLinearGradient(x, 0, x + PIPE_WIDTH, 0);
+  grad.addColorStop(0, 'rgba(60,180,255,0.15)');
+  grad.addColorStop(0.5, 'rgba(140,90,255,' + (0.35 * pulse) + ')');
+  grad.addColorStop(1, 'rgba(60,180,255,0.15)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(x, top, PIPE_WIDTH, height);
+
+  // frame posts
+  ctx.fillStyle = '#232a45';
+  ctx.strokeStyle = '#5ec8ff';
+  ctx.lineWidth = 2;
+  ctx.fillRect(x - 4, top, 8, height);
+  ctx.strokeRect(x - 4, top, 8, height);
+  ctx.fillRect(x + PIPE_WIDTH - 4, top, 8, height);
+  ctx.strokeRect(x + PIPE_WIDTH - 4, top, 8, height);
+
+  // glowing cap
+  ctx.fillStyle = 'rgba(140,90,255,' + (0.7 * pulse) + ')';
+  ctx.fillRect(x - 6, bottom ? top + height - 10 : top, PIPE_WIDTH + 12, 10);
+  ctx.restore();
+}
+
+function drawCrystalSpike(x, top, height, fromTop, seed) {
+  ctx.save();
+  const pulse = 0.6 + 0.4 * Math.sin(frame * 0.1 + seed);
+  const cx = x + PIPE_WIDTH / 2;
+
+  // soft glow behind crystal
+  const glow = ctx.createRadialGradient(cx, fromTop ? top + height : top, 4, cx, fromTop ? top + height : top, PIPE_WIDTH * 1.4);
+  glow.addColorStop(0, 'rgba(255,230,150,' + (0.35 * pulse) + ')');
+  glow.addColorStop(1, 'rgba(255,230,150,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(x - 20, top, PIPE_WIDTH + 40, height);
+
+  // jagged crystal column made of stacked diamond facets
+  const facetH = 34;
+  const count = Math.max(1, Math.ceil(height / facetH));
+  for (let i = 0; i < count; i++) {
+    const fy = fromTop ? top + i * facetH : top + height - (i + 1) * facetH;
+    const fh = Math.min(facetH, height - i * facetH);
+    if (fh <= 0) continue;
+    const widthWobble = PIPE_WIDTH * (0.55 + 0.25 * Math.sin(seed + i * 1.3));
+    const midX = cx + Math.sin(seed + i * 0.7) * 6;
+    ctx.beginPath();
+    ctx.moveTo(midX, fy);
+    ctx.lineTo(midX + widthWobble / 2, fy + fh / 2);
+    ctx.lineTo(midX, fy + fh);
+    ctx.lineTo(midX - widthWobble / 2, fy + fh / 2);
+    ctx.closePath();
+    const facetGrad = ctx.createLinearGradient(midX - widthWobble / 2, fy, midX + widthWobble / 2, fy + fh);
+    facetGrad.addColorStop(0, '#fffdf5');
+    facetGrad.addColorStop(0.5, '#ffe9a0');
+    facetGrad.addColorStop(1, '#ffd15e');
+    ctx.fillStyle = facetGrad;
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPipes() {
+  for (const p of pipes) {
+    const bottomY = p.top + PIPE_GAP;
+    if (p.type === 'asteroid') {
+      drawAsteroidChunk(p.x, 0, PIPE_WIDTH, p.top, p.rot);
+      drawAsteroidChunk(p.x, bottomY, PIPE_WIDTH, H - bottomY - 6, p.rot + 2.1);
+    } else if (p.type === 'crystal') {
+      drawCrystalSpike(p.x, 0, p.top, true, p.rot);
+      drawCrystalSpike(p.x, bottomY, H - bottomY - 6, false, p.rot + 1.7);
+    } else {
+      drawEnergyGate(p.x, 0, false, p.top, p.rot);
+      drawEnergyGate(p.x, bottomY, true, H - bottomY - 6, p.rot + 1.5);
+    }
+  }
+}
+
+function drawGate() {
+  if (!gate) return;
+  ctx.save();
+  ctx.translate(gate.x, gate.y);
+  const t = frame * 0.045;
+  const pulse = 0.65 + 0.35 * Math.sin(frame * 0.08);
+
+  // dış ışıltı
+  const outerGlow = ctx.createRadialGradient(0, 0, 8, 0, 0, 120);
+  outerGlow.addColorStop(0, 'rgba(255,255,255,' + (0.45 * pulse) + ')');
+  outerGlow.addColorStop(0.5, 'rgba(255,232,175,' + (0.16 * pulse) + ')');
+  outerGlow.addColorStop(1, 'rgba(255,232,175,0)');
+  ctx.fillStyle = outerGlow;
+  ctx.beginPath();
+  ctx.arc(0, 0, 120, 0, Math.PI * 2);
+  ctx.fill();
+
+  // yayılan ışık huzmeleri
+  ctx.save();
+  ctx.globalAlpha = 0.3 * pulse;
+  ctx.rotate(t);
+  ctx.strokeStyle = 'rgba(255,246,220,0.9)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 10; i++) {
+    ctx.save();
+    ctx.rotate((i / 10) * Math.PI * 2);
+    ctx.beginPath();
+    ctx.moveTo(24, 0);
+    ctx.lineTo(102, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // kapı ana yolu (arch path) - süslü kemer çerçeve
+  const archPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(-30, 60);
+    ctx.lineTo(-30, -18);
+    ctx.quadraticCurveTo(-30, -60, 0, -60);
+    ctx.quadraticCurveTo(30, -60, 30, -18);
+    ctx.lineTo(30, 60);
+  };
+
+  // girdaplı portal enerjisi - kemer içine klipli
+  ctx.save();
+  archPath();
+  ctx.closePath();
+  ctx.clip();
+
+  const portalGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, 66);
+  portalGrad.addColorStop(0, '#ffffff');
+  portalGrad.addColorStop(0.4, '#fff2cf');
+  portalGrad.addColorStop(0.75, '#cfe6ff');
+  portalGrad.addColorStop(1, '#8fbdff');
+  ctx.fillStyle = portalGrad;
+  ctx.fillRect(-40, -70, 80, 140);
+
+  ctx.globalAlpha = 0.5;
+  for (let i = 0; i < 3; i++) {
+    ctx.save();
+    ctx.rotate(t * (i % 2 === 0 ? 1 : -1) * 1.1 + i * 1.4);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 14 + i * 10, 34 + i * 9, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  // kemer çerçevesi - dış altın kalın hat
+  ctx.save();
+  const frameGrad = ctx.createLinearGradient(-30, -60, 30, 60);
+  frameGrad.addColorStop(0, '#fff8e2');
+  frameGrad.addColorStop(0.5, '#ffe6a3');
+  frameGrad.addColorStop(1, '#f3bd5e');
+  archPath();
+  ctx.strokeStyle = frameGrad;
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // iç ince beyaz hat
+  ctx.beginPath();
+  ctx.moveTo(-23, 57);
+  ctx.lineTo(-23, -16);
+  ctx.quadraticCurveTo(-23, -52, 0, -52);
+  ctx.quadraticCurveTo(23, -52, 23, -16);
+  ctx.lineTo(23, 57);
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // kemerin tepesindeki mücevher
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = 'rgba(255,255,255,0.95)';
+  ctx.shadowBlur = 10 + 4 * Math.sin(frame * 0.15);
+  ctx.beginPath();
+  ctx.arc(0, -60, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // yörüngede parıldayan parçacıklar
+  for (let i = 0; i < 7; i++) {
+    const ang = t * 1.5 + (i / 7) * Math.PI * 2;
+    const rx = Math.cos(ang) * 40;
+    const ry = Math.sin(ang) * 62;
+    const spark = 0.4 + 0.6 * Math.sin(frame * 0.12 + i * 1.3);
+    ctx.fillStyle = 'rgba(255,255,255,' + spark + ')';
+    ctx.beginPath();
+    ctx.arc(rx, ry, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 12px Trebuchet MS';
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.shadowColor = 'rgba(255,255,255,0.9)';
+  ctx.shadowBlur = 10;
+  ctx.fillText('YENİ DÜNYA KAPISI', gate.x, gate.y - 76);
+  ctx.restore();
+}
+
+function drawShip() {
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+  ctx.rotate(ship.rotation);
+
+  if (ability.active) {
+    ctx.globalAlpha = 0.55 + 0.25 * Math.sin(frame * 0.6);
+    const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, ship.r + 14);
+    halo.addColorStop(0, 'rgba(94,200,255,0.55)');
+    halo.addColorStop(1, 'rgba(94,200,255,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, ship.r + 14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (eAbility.active) {
+    ctx.globalAlpha = 0.55 + 0.3 * Math.sin(frame * 0.5);
+    const halo2 = ctx.createRadialGradient(0, 0, 6, 0, 0, ship.r + 24);
+    halo2.addColorStop(0, 'rgba(255,216,94,0.6)');
+    halo2.addColorStop(1, 'rgba(255,159,59,0)');
+    ctx.fillStyle = halo2;
+    ctx.beginPath();
+    ctx.arc(0, 0, ship.r + 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // engine glow / thruster flame
+  const flameLen = 10 + Math.sin(frame * 0.5) * 3;
+  const flameGrad = ctx.createLinearGradient(-ship.r - flameLen, 0, -ship.r, 0);
+  flameGrad.addColorStop(0, 'rgba(' + ship.flame + ',0)');
+  flameGrad.addColorStop(1, 'rgba(' + ship.flame + ',0.95)');
+  ctx.fillStyle = flameGrad;
+  ctx.beginPath();
+  ctx.moveTo(-ship.r, -5);
+  ctx.lineTo(-ship.r - flameLen, 0);
+  ctx.lineTo(-ship.r, 5);
+  ctx.closePath();
+  ctx.fill();
+
+  // hull body
+  if (ship.elite && ship.glow) {
+    ctx.save();
+    ctx.shadowColor = ship.glow;
+    ctx.shadowBlur = 16 + 6 * Math.sin(frame * 0.15);
+  }
+  ctx.fillStyle = ship.hull;
+  ctx.strokeStyle = '#7c8798';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(ship.r + 6, 0);
+  ctx.lineTo(-ship.r * 0.4, -ship.r * 0.75);
+  ctx.lineTo(-ship.r, -ship.r * 0.35);
+  ctx.lineTo(-ship.r, ship.r * 0.35);
+  ctx.lineTo(-ship.r * 0.4, ship.r * 0.75);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  if (ship.elite && ship.glow) {
+    ctx.restore();
+  }
+
+  // wings
+  ctx.fillStyle = ship.wing;
+  ctx.beginPath();
+  ctx.moveTo(-2, -ship.r * 0.3);
+  ctx.lineTo(-ship.r * 0.6, -ship.r * 1.5);
+  ctx.lineTo(-ship.r * 1.1, -ship.r * 1.4);
+  ctx.lineTo(-ship.r * 0.4, -ship.r * 0.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-2, ship.r * 0.3);
+  ctx.lineTo(-ship.r * 0.6, ship.r * 1.5);
+  ctx.lineTo(-ship.r * 1.1, ship.r * 1.4);
+  ctx.lineTo(-ship.r * 0.4, ship.r * 0.4);
+  ctx.closePath();
+  ctx.fill();
+
+  // cockpit glass
+  ctx.fillStyle = ship.cockpit;
+  ctx.beginPath();
+  ctx.ellipse(ship.r * 0.15, 0, ship.r * 0.35, ship.r * 0.28, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // nose light
+  ctx.fillStyle = ship.nose;
+  ctx.beginPath();
+  ctx.arc(ship.r + 6, 0, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawEnemy() {
+  if (!enemy) return;
+  ctx.save();
+  ctx.translate(enemy.x, enemy.y);
+
+  const bob = Math.sin(frame * 0.08) * 3;
+  ctx.translate(0, bob);
+
+  // dark aura glow
+  const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, 26);
+  aura.addColorStop(0, 'rgba(120,0,180,0.35)');
+  aura.addColorStop(1, 'rgba(120,0,180,0)');
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(0, 0, 26, 0, Math.PI * 2);
+  ctx.fill();
+
+  // hooded robe silhouette
+  ctx.fillStyle = '#1a1520';
+  ctx.strokeStyle = '#3d2f4d';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, -16);
+  ctx.quadraticCurveTo(-13, -10, -12, 8);
+  ctx.quadraticCurveTo(-8, 20, 0, 22);
+  ctx.quadraticCurveTo(8, 20, 12, 8);
+  ctx.quadraticCurveTo(13, -10, 0, -16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // glowing red eyes
+  const eyeGlow = 0.6 + 0.4 * Math.sin(frame * 0.2);
+  ctx.fillStyle = 'rgba(255,40,40,' + eyeGlow + ')';
+  ctx.beginPath();
+  ctx.arc(-4, -4, 2.2, 0, Math.PI * 2);
+  ctx.arc(4, -4, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // outstretched hand toward ship during aiming/firing
+  if (enemy.state === 'aiming' || enemy.state === 'firing') {
+    ctx.strokeStyle = '#2b2233';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-10, 6);
+    ctx.lineTo(-22, 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ff3b3b';
+    ctx.beginPath();
+    ctx.arc(-22, 2, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // telegraph warning line before firing
+  if (enemy.state === 'aiming') {
+    const dx = ship.x - enemy.x;
+    const dy = ship.y - (enemy.y + bob);
+    ctx.save();
+    ctx.globalAlpha = 0.25 + 0.35 * Math.sin(frame * 0.4) * enemy.telegraph;
+    ctx.strokeStyle = '#ff3b3b';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(enemy.x - 20, enemy.y + bob + 2);
+    ctx.lineTo(ship.x, ship.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+}
+
+function drawLasers() {
+  for (const l of lasers) {
+    ctx.save();
+    ctx.translate(l.x, l.y);
+    const ang = Math.atan2(l.vy, l.vx);
+    ctx.rotate(ang);
+    const grad = ctx.createLinearGradient(-14, 0, 14, 0);
+    grad.addColorStop(0, 'rgba(255,59,59,0)');
+    grad.addColorStop(0.5, 'rgba(255,59,59,1)');
+    grad.addColorStop(1, 'rgba(255,150,150,1)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 12, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawRockets() {
+  for (const r of rockets) {
+    ctx.save();
+    ctx.translate(r.x, r.y);
+    const ang = Math.atan2(r.vy, r.vx);
+    ctx.rotate(ang);
+
+    // exhaust flame
+    const flameGrad = ctx.createLinearGradient(-16, 0, -6, 0);
+    flameGrad.addColorStop(0, 'rgba(255,174,66,0)');
+    flameGrad.addColorStop(1, 'rgba(255,174,66,0.95)');
+    ctx.fillStyle = flameGrad;
+    ctx.beginPath();
+    ctx.moveTo(-6, -3);
+    ctx.lineTo(-16, 0);
+    ctx.lineTo(-6, 3);
+    ctx.closePath();
+    ctx.fill();
+
+    // body
+    ctx.fillStyle = '#d7dde6';
+    ctx.strokeStyle = '#7c8798';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(9, 0);
+    ctx.lineTo(-4, -3.5);
+    ctx.lineTo(-6, 0);
+    ctx.lineTo(-4, 3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // nose tip
+    ctx.fillStyle = '#ff3b3b';
+    ctx.beginPath();
+    ctx.arc(9, 0, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, p.life / 25);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHardModeBanner() {
+  if (hardModeBannerTimer <= 0) return;
+  ctx.save();
+  ctx.textAlign = 'center';
+  const alpha = Math.min(1, hardModeBannerTimer / 40);
+  ctx.globalAlpha = alpha * (0.7 + 0.3 * Math.sin(frame * 0.5));
+  ctx.font = 'bold 20px Trebuchet MS';
+  ctx.fillStyle = '#ff5050';
+  ctx.shadowColor = 'rgba(255,60,60,0.9)';
+  ctx.shadowBlur = 14;
+  ctx.fillText('TEHLİKE SEVİYESİ ARTTI', W / 2, 110);
+  ctx.restore();
+}
+
+function drawAbilityUI() {
+  if (!ability.unlocked) return;
+
+  ctx.save();
+  ctx.textAlign = 'center';
+
+  if (ability.active) {
+    const secs = (ability.timeLeft / 60).toFixed(1);
+    ctx.font = 'bold 22px Trebuchet MS';
+    ctx.fillStyle = '#5ec8ff';
+    ctx.shadowColor = 'rgba(94,200,255,0.9)';
+    ctx.shadowBlur = 12;
+    ctx.fillText('FAZ GEÇİŞİ: ' + secs + 's', W / 2, H - 34);
+
+    // progress bar
+    const barW = 160, barH = 6;
+    const pct = ability.timeLeft / ABILITY_DURATION;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(W / 2 - barW / 2, H - 24, barW, barH);
+    ctx.fillStyle = '#5ec8ff';
+    ctx.fillRect(W / 2 - barW / 2, H - 24, barW * pct, barH);
+  } else if (ability.cooldownLeft > 0) {
+    const secs = Math.ceil(ability.cooldownLeft / 60);
+    ctx.font = '15px Trebuchet MS';
+    ctx.fillStyle = 'rgba(200,210,230,0.75)';
+    ctx.fillText('Yeniden kullanım: ' + secs + 's', W / 2, H - 30);
+  } else {
+    ctx.font = 'bold 16px Trebuchet MS';
+    ctx.fillStyle = '#ffd85e';
+    ctx.shadowColor = 'rgba(255,216,94,0.8)';
+    ctx.shadowBlur = 10 + 4 * Math.sin(frame * 0.15);
+    ctx.fillText('F: FAZ GEÇİŞİ HAZIR', W / 2, H - 30);
+  }
+  ctx.restore();
+}
+
+function drawEAbilityUI() {
+  if (!eAbility.unlocked) return;
+
+  ctx.save();
+  ctx.textAlign = 'center';
+
+  if (eAbility.active) {
+    const secs = (eAbility.timeLeft / 60).toFixed(1);
+    ctx.font = 'bold 22px Trebuchet MS';
+    ctx.fillStyle = '#ffd85e';
+    ctx.shadowColor = 'rgba(255,216,94,0.9)';
+    ctx.shadowBlur = 12;
+    ctx.fillText('DEV MOD: ' + secs + 's', W / 2, H - 68);
+
+    const barW = 160, barH = 6;
+    const pct = eAbility.timeLeft / E_ABILITY_DURATION;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(W / 2 - barW / 2, H - 58, barW, barH);
+    ctx.fillStyle = '#ffd85e';
+    ctx.fillRect(W / 2 - barW / 2, H - 58, barW * pct, barH);
+  } else if (eAbility.cooldownLeft > 0) {
+    const secs = Math.ceil(eAbility.cooldownLeft / 60);
+    ctx.font = '13px Trebuchet MS';
+    ctx.fillStyle = 'rgba(200,210,230,0.7)';
+    ctx.fillText('E yeniden kullanım: ' + secs + 's', W / 2, H - 62);
+  } else if (!ability.active) {
+    ctx.font = 'bold 15px Trebuchet MS';
+    ctx.fillStyle = '#ff9f3b';
+    ctx.shadowColor = 'rgba(255,159,59,0.8)';
+    ctx.shadowBlur = 10 + 4 * Math.sin(frame * 0.15);
+    ctx.fillText('E: DEV MOD HAZIR', W / 2, H - 62);
+  }
+  ctx.restore();
+}
+
+function drawLives() {
+  if (playerLives <= 0 && !boss2Active) return;
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 22px Trebuchet MS';
+  for (let i = 0; i < BOSS2_LIVES; i++) {
+    const x = 16 + i * 30;
+    const y = 40;
+    ctx.fillStyle = i < playerLives ? '#ff5050' : 'rgba(255,80,80,0.2)';
+    ctx.shadowColor = i < playerLives ? 'rgba(255,80,80,0.9)' : 'transparent';
+    ctx.shadowBlur = i < playerLives ? 10 : 0;
+    ctx.beginPath();
+    // simple heart shape
+    ctx.moveTo(x, y + 5);
+    ctx.bezierCurveTo(x, y, x - 9, y - 4, x - 9, y - 9);
+    ctx.bezierCurveTo(x - 9, y - 15, x - 2, y - 16, x, y - 8);
+    ctx.bezierCurveTo(x + 2, y - 16, x + 9, y - 15, x + 9, y - 9);
+    ctx.bezierCurveTo(x + 9, y - 4, x, y, x, y + 5);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawBoss2() {
+  if (!boss2) return;
+  const by = boss2.y + boss2.bob;
+  ctx.save();
+  ctx.translate(boss2.x, by);
+
+  const aura = ctx.createRadialGradient(0, 0, 8, 0, 0, 55);
+  aura.addColorStop(0, 'rgba(255,60,60,0.35)');
+  aura.addColorStop(1, 'rgba(255,60,60,0)');
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(0, 0, 55, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.rotate(frame * 0.012);
+  ctx.strokeStyle = '#ff5050';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([10, 8]);
+  ctx.beginPath();
+  ctx.arc(0, 0, 36, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  ctx.fillStyle = '#241018';
+  ctx.strokeStyle = '#ff5050';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 27, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  const glow = 0.6 + 0.4 * Math.sin(frame * 0.15);
+  ctx.fillStyle = 'rgba(255,60,60,' + glow + ')';
+  ctx.beginPath();
+  ctx.arc(0, 0, 11, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  ctx.save();
+  ctx.textAlign = 'center';
+  for (let i = 0; i < 3; i++) {
+    ctx.fillStyle = i < boss2.hp ? '#ff5050' : 'rgba(255,80,80,0.2)';
+    ctx.beginPath();
+    ctx.arc(boss2.x - 20 + i * 20, by - 48, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.font = 'bold 12px Trebuchet MS';
+  ctx.fillStyle = 'rgba(255,150,150,0.85)';
+  ctx.fillText('BOSS', boss2.x, by - 60);
+  ctx.restore();
+}
+
+function drawBossObstacles() {
+  for (const o of bossObstacles) {
+    ctx.save();
+    ctx.translate(o.x, o.y);
+    ctx.rotate(o.rot);
+    if (o.isRed) {
+      const blinkAlpha = 0.5 + 0.5 * Math.sin(o.blink * 4);
+      ctx.fillStyle = 'rgba(255,60,60,' + blinkAlpha + ')';
+      ctx.strokeStyle = '#ffb0b0';
+    } else {
+      ctx.fillStyle = '#6b6458';
+      ctx.strokeStyle = '#3a3730';
+    }
+    ctx.lineWidth = 2;
+    const pts = 7;
+    ctx.beginPath();
+    for (let i = 0; i <= pts; i++) {
+      const ang = (i / pts) * Math.PI * 2;
+      const rad = o.r * (0.75 + 0.25 * Math.sin(ang * 3 + o.rot));
+      const px = Math.cos(ang) * rad;
+      const py = Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawBoss2VictoryBanner() {
+  if (boss2VictoryBannerTimer <= 0) return;
+  ctx.save();
+  ctx.textAlign = 'center';
+  const alpha = Math.min(1, boss2VictoryBannerTimer / 40);
+  ctx.globalAlpha = alpha * (0.7 + 0.3 * Math.sin(frame * 0.5));
+  ctx.font = 'bold 20px Trebuchet MS';
+  ctx.fillStyle = '#ffd85e';
+  ctx.shadowColor = 'rgba(255,216,94,0.9)';
+  ctx.shadowBlur = 14;
+  ctx.fillText('BOSS YOK EDİLDİ', W / 2, 110);
+  ctx.restore();
+}
+
+function drawPurpleWorldBanner() {
+  if (purpleWorldBannerTimer <= 0) return;
+  ctx.save();
+  ctx.textAlign = 'center';
+  const alpha = Math.min(1, purpleWorldBannerTimer / 40);
+  ctx.globalAlpha = alpha * (0.7 + 0.3 * Math.sin(frame * 0.5));
+  ctx.font = 'bold 20px Trebuchet MS';
+  ctx.fillStyle = '#c88aff';
+  ctx.shadowColor = 'rgba(200,138,255,0.9)';
+  ctx.shadowBlur = 14;
+  ctx.fillText('KARA DELİĞE GİRİLDİ', W / 2, 110);
+  ctx.restore();
+}
+
+function drawHeavenWorldBanner() {
+  if (heavenWorldBannerTimer <= 0) return;
+  ctx.save();
+  ctx.textAlign = 'center';
+  const alpha = Math.min(1, heavenWorldBannerTimer / 40);
+  ctx.globalAlpha = alpha * (0.7 + 0.3 * Math.sin(frame * 0.5));
+  ctx.font = 'bold 20px Trebuchet MS';
+  ctx.fillStyle = '#e8a94a';
+  ctx.shadowColor = 'rgba(255,255,255,0.9)';
+  ctx.shadowBlur = 14;
+  ctx.fillText('YENİ BİR DÜNYAYA GEÇİLDİ', W / 2, 110);
+  ctx.restore();
+}
+
+function loop() {
+  update();
+  drawBackground();
+  drawPipes();
+  drawGate();
+  drawEnemy();
+  drawBoss2();
+  drawBossObstacles();
+  drawLasers();
+  drawRockets();
+  drawParticles();
+  drawShip();
+  drawGround();
+  drawHardModeBanner();
+  drawBoss2VictoryBanner();
+  drawPurpleWorldBanner();
+  drawHeavenWorldBanner();
+  drawAbilityUI();
+  drawEAbilityUI();
+  drawLives();
+  requestAnimationFrame(loop);
+}
+
+overlay.addEventListener('click', flap);
+canvas.addEventListener('click', flap);
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    flap();
+  }
+  if (e.code === 'KeyF') {
+    e.preventDefault();
+    activateAbility();
+  }
+  if (e.code === 'KeyE') {
+    e.preventDefault();
+    activateEAbility();
+  }
+});
+
+resetGame();
+loop();
+</script>
+</body>
+</html>
